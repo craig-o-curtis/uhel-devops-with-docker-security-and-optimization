@@ -1,5 +1,7 @@
 # Demo Node app (Express)
 
+[![Release Node.js app](https://github.com/craig-o-curtis/uhel-devops-with-docker-security-and-optimization/actions/workflows/express-app.yaml/badge.svg)](https://github.com/craig-o-curtis/uhel-devops-with-docker-security-and-optimization/actions/workflows/express-app.yaml)
+
 A hello-world Express app for exercise 3.1, based on the course's `express-app` example and hardened for security.
 
 ## Run
