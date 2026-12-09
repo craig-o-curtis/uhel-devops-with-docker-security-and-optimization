@@ -1,0 +1,24 @@
+services:
+  express-app:
+    image: craigocurtis/demo-express-app:latest
+    container_name: express-app
+    ports:
+      - "127.0.0.1:8080:8080" # only reachable from this machine
+    labels:
+      - com.centurylinklabs.watchtower.enable=true # the ONLY container Watchtower may update
+    read_only: true # app can't write to its filesystem
+    cap_drop: [ALL] # no Linux capabilities (port 8080 doesn't need any)
+    security_opt:
+      - no-new-privileges:true # can't gain privileges after starting
+    restart: unless-stopped
+
+  watchtower:
+    image: nickfedor/watchtower:1.25.0 # maintained fork, pinned version
+    container_name: watchtower
+    environment:
+      - WATCHTOWER_POLL_INTERVAL=60 # check Docker Hub every 60 seconds
+      - WATCHTOWER_LABEL_ENABLE=true # ignore containers without the label above
+      - WATCHTOWER_CLEANUP=true # delete old images after updating
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock # needed to control Docker (= root-level access)
+    restart: unless-stopped

@@ -1,0 +1,13 @@
+{
+  // Format every file on save with Prettier (Markdown, JSON, YAML, ...)
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+
+  "[markdown]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    // After Prettier, auto-fix any remaining markdownlint warnings
+    "editor.codeActionsOnSave": {
+      "source.fixAll.markdownlint": "explicit"
+    }
+  }
+}

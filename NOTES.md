@@ -1,15 +1,166 @@
 # DevOps with Docker, Fall 2026 - Security and Optimization
 
-## Official images
+## 4.1 Official Images and trust
 
-- Official images at [https://github.com/docker-library/official-images](https://github.com/docker-library/official-images)
+### Key takeaways
 
-## Superuser bad
+- **"Official" ≠ safe.** It's a label, approved via PRs to [docker-library/official-images](https://github.com/docker-library/official-images).
+- **Builds are public**, so you can verify them. Ubuntu = `FROM scratch` + `ADD` one tarball.
+- **Every image has vulnerabilities.** What matters is severity and whether a fix exists.
 
-- shouldn't be running as superuser
+### Checking an image
 
-## Tips 
+#### 1. Scan ⭐ main check
 
-- Use  `--digests` like `docker pull ubuntu:24.04 && docker image ls --digests` to check the digests hash ex [https://git.launchpad.net/cloud-images/+oci/ubuntu-base/tree/Dockerfile?h=jammy-22.04](https://git.launchpad.net/cloud-images/+oci/ubuntu-base/tree/Dockerfile?h=jammy-22.04)
-- Use `history` for ex `docker image history --no-trunc ubuntu:24.04` // returns no such image
+```bash
+docker scout cves registry://ubuntu:24.04                                # all
+docker scout cves --only-severity critical,high registry://ubuntu:24.04  # serious only
+```
 
+```text
+   0C     1H     0M     0L  glibc 2.39-0ubuntu8.12   ← package + version in the image
+    ✗ HIGH CVE-2026-136270                           ← severity + ID
+      Fixed version  : 2.39-0ubuntu8.13              ← fix exists (or "not fixed")
+```
+
+- **Critical/High** → act. Medium/Low → normal.
+- **Fixed version** = a newer version of that _package_ (not of Ubuntu). `apt-get upgrade` gets it.
+
+#### 2. Get the digest
+
+```bash
+docker buildx imagetools inspect ubuntu:24.04
+```
+
+- `Name` has `library/` → official.
+- Copy the top `Digest:`. Tags move, digests don't.
+
+#### 3. Check build steps (optional)
+
+```bash
+docker buildx imagetools inspect ubuntu:24.04 --format '{{json .Image}}'
+```
+
+- Steps match the Dockerfile, nothing extra.
+- No `User` → runs as root.
+
+#### 4. Pull by digest
+
+```bash
+docker pull ubuntu@sha256:<digest>
+```
+
+### Example: ubuntu:24.04 (9 Dec 2026)
+
+- 0 Critical, **1 High** (glibc, fix available), 37 Medium, 3 Low
+- Runs as **root**
+- All vulnerabilities are in the one `ADD` layer
+
+Fix in your Dockerfile:
+
+```dockerfile
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+RUN apt-get update && apt-get upgrade -y   # 1 High → 0 (tested)
+USER ubuntu                                # not root
+```
+
+### Other commands
+
+```bash
+docker scout cves ubuntu@sha256:<digest>        # scan a pulled image
+docker image history --no-trunc ubuntu:24.04    # build steps (bottom = first)
+docker image ls --digests                       # local images + digests
+```
+
+- `<missing>` in history is normal: step IDs aren't included when you pull.
+
+### Troubleshooting
+
+- `unsupported scheme: registry` → update Docker Desktop.
+- Local digest ≠ Docker Hub page digest → normal (Hub shows one platform's digest).
+
+## Coming up in chapter 4
+
+- Not running as root
+- Smaller images (Alpine vs Ubuntu)
+
+## 4.2 Deployment pipelines
+
+### Watchtower
+
+Watches your running containers, pulls new images, restarts them.
+
+**Risks:**
+
+- Needs `/var/run/docker.sock` → full control of Docker (= root).
+- Auto-deploys whatever gets pushed. Hacked Docker Hub account = their code runs on your machine.
+- `containrrr/watchtower` is **archived** (Dec 2025) and **broken on Docker 29+** (`client version 1.25 is too old`).
+
+**Safe enough for the exercise if:**
+
+- Use the maintained fork `nickfedor/watchtower` (the lesson already does).
+- Watch only your container (pass its name), not everything.
+- Docker Hub: 2FA on, CI uses an access token, not your password.
+- Stop it when done: `docker rm -f watchtower`.
+
+### Repos: 2 total, 1 new
+
+| Exercise                   | Where                                                       |
+| -------------------------- | ----------------------------------------------------------- |
+| 3.1 pipeline               | **This repo** (`projects/express-app`)                      |
+| 3.2 cloud deploy           | **This repo** (new folder for the 1.16 app)                 |
+| 3.3+ scripts & Dockerfiles | **New submission repo** (required: copy of course template) |
+
+- Submission repo must match the template layout (`tests/`, `3_3/`, …) for the auto-tests. Keep 3.1/3.2 out of it.
+- 3.1/3.2 just say "a link to the repository", so any repo works.
+
+### 3.1 progress
+
+| #   | Step                                                | Status |
+| --- | --------------------------------------------------- | ------ |
+| 1   | Docker Hub: 2FA, token, `demo-express-app` repo     | ✅     |
+| 2   | GitHub: `DOCKERHUB_TOKEN` secret + username var     | ✅     |
+| 3   | Harden app + Dockerfile (0C 0H 0M 0L)               | ✅     |
+| 4   | Workflow `.github/workflows/express-app.yaml`       | ✅     |
+| 5   | `docker-compose.yaml`: app + locked-down Watchtower | ⏳     |
+| 6   | Push, test the pipeline, stop Watchtower            | ⏳     |
+
+- **Only 1 submission try.** Repo is public, so no collaborator needed.
+
+### How the pipeline works
+
+```text
+git push → GitHub Actions builds the Dockerfile → Docker Hub → Watchtower → new container on my Mac
+```
+
+| Job                | Done by                                                     |
+| ------------------ | ----------------------------------------------------------- |
+| Install packages   | Dockerfile stage 1: `pnpm install --prod --frozen-lockfile` |
+| Start the app      | Dockerfile: `CMD ["node", "index.js"]`                      |
+| Build + push image | Workflow (no Node/pnpm needed, only Docker)                 |
+| Run it locally     | `docker compose up -d`                                      |
+| Update it          | Watchtower polls Docker Hub, restarts on a new `latest`     |
+
+### 3.1: where we diverge from the lesson (and why)
+
+| Lesson                 | Us                                          | Why                                                  |
+| ---------------------- | ------------------------------------------- | ---------------------------------------------------- |
+| Docker Hub password    | 2FA + token (Read & Write, 30 days)         | Watchtower trusts Docker Hub. Leaked token = limited |
+| Username as a secret   | Username = variable, token = secret         | Only real secrets in secrets                         |
+| `node:16`              | `node:26-alpine`                            | 16 gets no security fixes. Alpine = fewer packages   |
+| Express 4.18.2         | Express 5.3.0                               | 8 vulns (1 critical) → 0                             |
+| `npm install`          | pnpm, in a throwaway build stage            | Blocks package install scripts. Exact versions only  |
+| npm in the image       | npm deleted                                 | Its `tar` had 22 High. Not needed at runtime         |
+| Runs as root           | `USER node`                                 | Hacked app ≠ root. Can't modify its own code         |
+| `COPY . .`             | `.dockerignore` allowlist, 3 named files    | No stray files (e.g. `.env`) in the image            |
+| Actions `@v3`, `@v6`   | Latest, pinned to a commit SHA              | Tags can be moved to bad code. Commits can't         |
+| Default permissions    | `permissions: contents: read`               | A bad step can't change the repo                     |
+| Checkout keeps a token | `persist-credentials: false`                | No GitHub token left on the build machine            |
+| amd64 image only       | `linux/amd64,linux/arm64` (QEMU)            | Runs on Apple Silicon                                |
+| Just `latest` tag      | `latest` + commit SHA tag, SBOM, provenance | Roll back to any version. Scout can trace the build  |
+| Watchtower updates all | Only the express app _(step 5)_             | Limits what a bad image can replace                  |
+| Port open to network   | `127.0.0.1:8080` only _(step 5)_            | Not reachable from other machines                    |
+
+**Result:** final image scans **0C 0H 0M 0L**.
+
+**Docker Hub token:** app.docker.com → Account settings → Personal access tokens. Delete it after the course.
