@@ -183,3 +183,30 @@ docker compose up -d
 Check `localhost:8080`
 
 Stop with `docker compose stop watchtower && docker compose stop express-app`
+
+## Git email privacy
+
+Every commit records the author's email. On a public repo, **anyone can read it** (e.g. add `.patch` to a commit URL). Spammers scrape these.
+
+### Prevent it (once)
+
+1. GitHub → Settings → Emails → tick **Keep my email addresses private** and **Block command line pushes that expose my email**.
+2. Use GitHub's private address for commits:
+
+```bash
+git config --global user.email "ID+username@users.noreply.github.com"   # exact address is shown on that Settings page
+git log -1 --format='%ae'                                            # check
+```
+
+### Remove it from existing history
+
+```bash
+git bundle create backup.bundle --all                       # backup first
+echo 'Name <ID+username@users.noreply.github.com> <old@gmail.com>' > mailmap
+git filter-repo --mailmap mailmap --refs main other-branch --force
+git push --force-with-lease origin main other-branch
+```
+
+- Changes every commit SHA. Anyone else with a clone must re-clone.
+- **Pull requests keep their own copy** of the old commits. Only GitHub Support (or deleting the repo) removes those.
+- Assume the old email was already scraped. Rewriting stops future exposure, it can't undo past exposure.
