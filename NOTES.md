@@ -122,8 +122,8 @@ Watches your running containers, pulls new images, restarts them.
 | 2   | GitHub: `DOCKERHUB_TOKEN` secret + username var     | ✅     |
 | 3   | Harden app + Dockerfile (0C 0H 0M 0L)               | ✅     |
 | 4   | Workflow `.github/workflows/express-app.yaml`       | ✅     |
-| 5   | `docker-compose.yaml`: app + locked-down Watchtower | ⏳     |
-| 6   | Push, test the pipeline, stop Watchtower            | ⏳     |
+| 5   | `docker-compose.yaml`: app + locked-down Watchtower | ✅     |
+| 6   | Push, test the pipeline, stop Watchtower            | ✅     |
 
 - **Only 1 submission try.** Repo is public, so no collaborator needed.
 
@@ -143,24 +143,43 @@ git push → GitHub Actions builds the Dockerfile → Docker Hub → Watchtower 
 
 ### 3.1: where we diverge from the lesson (and why)
 
-| Lesson                 | Us                                          | Why                                                  |
-| ---------------------- | ------------------------------------------- | ---------------------------------------------------- |
-| Docker Hub password    | 2FA + token (Read & Write, 30 days)         | Watchtower trusts Docker Hub. Leaked token = limited |
-| Username as a secret   | Username = variable, token = secret         | Only real secrets in secrets                         |
-| `node:16`              | `node:26-alpine`                            | 16 gets no security fixes. Alpine = fewer packages   |
-| Express 4.18.2         | Express 5.3.0                               | 8 vulns (1 critical) → 0                             |
-| `npm install`          | pnpm, in a throwaway build stage            | Blocks package install scripts. Exact versions only  |
-| npm in the image       | npm deleted                                 | Its `tar` had 22 High. Not needed at runtime         |
-| Runs as root           | `USER node`                                 | Hacked app ≠ root. Can't modify its own code         |
-| `COPY . .`             | `.dockerignore` allowlist, 3 named files    | No stray files (e.g. `.env`) in the image            |
-| Actions `@v3`, `@v6`   | Latest, pinned to a commit SHA              | Tags can be moved to bad code. Commits can't         |
-| Default permissions    | `permissions: contents: read`               | A bad step can't change the repo                     |
-| Checkout keeps a token | `persist-credentials: false`                | No GitHub token left on the build machine            |
-| amd64 image only       | `linux/amd64,linux/arm64` (QEMU)            | Runs on Apple Silicon                                |
-| Just `latest` tag      | `latest` + commit SHA tag, SBOM, provenance | Roll back to any version. Scout can trace the build  |
-| Watchtower updates all | Only the express app _(step 5)_             | Limits what a bad image can replace                  |
-| Port open to network   | `127.0.0.1:8080` only _(step 5)_            | Not reachable from other machines                    |
+| Lesson                 | Us                                              | Why                                                         |
+| ---------------------- | ----------------------------------------------- | ----------------------------------------------------------- |
+| Docker Hub password    | 2FA + token (Read & Write, 30 days)             | Watchtower trusts Docker Hub. Leaked token = limited        |
+| Username as a secret   | Username = variable, token = secret             | Only real secrets in secrets                                |
+| `node:16`              | `node:26-alpine`                                | 16 gets no security fixes. Alpine = fewer packages          |
+| Express 4.18.2         | Express 5.3.0                                   | 8 vulns (1 critical) → 0                                    |
+| `npm install`          | pnpm, in a throwaway build stage                | Blocks package install scripts. Exact versions only         |
+| npm in the image       | npm deleted                                     | Its `tar` had 22 High. Not needed at runtime                |
+| Runs as root           | `USER node`                                     | Hacked app ≠ root. Can't modify its own code                |
+| `COPY . .`             | `.dockerignore` allowlist, 3 named files        | No stray files (e.g. `.env`) in the image                   |
+| Actions `@v3`, `@v6`   | Latest, pinned to a commit SHA                  | Tags can be moved to bad code. Commits can't                |
+| Default permissions    | `permissions: contents: read`                   | A bad step can't change the repo                            |
+| Checkout keeps a token | `persist-credentials: false`                    | No GitHub token left on the build machine                   |
+| amd64 image only       | `linux/amd64,linux/arm64` (QEMU)                | Runs on Apple Silicon                                       |
+| Just `latest` tag      | `latest` + commit SHA tag, SBOM, provenance     | Roll back to any version. Scout can trace the build         |
+| Watchtower updates all | Only the labeled app, pinned `1.25.0`           | Limits what a bad image can replace                         |
+| Port open to network   | `127.0.0.1:8080` only                           | Not reachable from other machines                           |
+| Container defaults     | Read-only, no capabilities, `no-new-privileges` | Limits what a hacked app can do                             |
+| Node as PID 1          | `init: true`                                    | Updates restart in 0.4s, not 30s (Node ignored stop signal) |
 
 **Result:** final image scans **0C 0H 0M 0L**.
 
 **Docker Hub token:** app.docker.com → Account settings → Personal access tokens. Delete it after the course.
+
+Check the express app after ci job
+
+```bash
+docker scout cves --only-severity critical,high registry://craigocurtis/demo-express-app:latest
+```
+
+start in watchtower
+
+```bash
+cd projects/express-app
+docker compose up -d
+```
+
+Check `localhost:8080`
+
+Stop with `docker compose stop watchtower && docker compose stop express-app`
