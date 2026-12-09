@@ -2,6 +2,7 @@ services:
   express-app:
     image: craigocurtis/demo-express-app:latest
     container_name: express-app
+    init: true # passes Docker's stop signal to Node, so updates restart instantly (not after 30s)
     ports:
       - "127.0.0.1:8080:8080" # only reachable from this machine
     labels:
