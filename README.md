@@ -4,15 +4,16 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 
 ## Contents
 
-| Path                                 | What                                                |
-| ------------------------------------ | --------------------------------------------------- |
-| `NOTES.md`                           | Study notes                                         |
-| `3_1/`                               | **Exercise 3.1:** demo Node.js app + its pipeline   |
-| `3_3/` … `3_89/`                     | Exercises 3.3–3.9 (course submission layout)        |
-| `code/`                              | Course example apps (from the template)             |
-| `tests/`                             | Course tests for 3.3–3.9                            |
-| `.github/workflows/express-app.yaml` | Exercise 3.1 pipeline: build and push to Docker Hub |
-| `.github/workflows/tests.yml`        | Course tests, run on every push                     |
+| Path                                 | What                                              |
+| ------------------------------------ | ------------------------------------------------- |
+| `NOTES.md`                           | Study notes                                       |
+| `3_1/`                               | **Exercise 3.1:** demo Node.js app + its pipeline |
+| `3_2/`                               | **Exercise 3.2:** deploy the same app to Render   |
+| `3_3/` … `3_89/`                     | Exercises 3.3–3.9 (course submission layout)      |
+| `code/`                              | Course example apps (from the template)           |
+| `tests/`                             | Course tests for 3.3–3.9                          |
+| `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render |
+| `.github/workflows/tests.yml`        | Course tests, run on every push                   |
 
 ## Exercise 3.1: Deployment pipeline
 
@@ -20,16 +21,27 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 git push → GitHub Actions → Docker Hub → Watchtower → updated container
 ```
 
-1. A push to `main` that changes `3_1/` triggers the workflow.
-2. GitHub Actions builds the image for amd64 + arm64 and pushes it to Docker Hub as `craigocurtis/demo-express-app`.
+1. Every push or PR that changes `3_1/` runs a **check** job: build the image and test it (health check, non-root, no npm). Nothing is pushed.
+2. On `main`, if the checks pass, a **release** job builds the image for amd64 + arm64 and pushes it to Docker Hub as `craigocurtis/demo-express-app`.
 3. Watchtower, running locally, sees the new `latest` image and restarts the app with it.
 
 This version is hardened compared with the course example, and the final image scans with **0 known vulnerabilities**.
 See [Demo Node app: security upgrades](3_1/README.md#security-upgrades).
 
+## Exercise 3.2: Deployment pipeline to a cloud service
+
+**Live app:** [https://uhel-devops-express-app.onrender.com/](https://uhel-devops-express-app.onrender.com/)
+
+```text
+git push → GitHub Actions → Docker Hub → Render deploy hook → updated app on Render
+```
+
+The same pipeline ends by calling Render's deploy hook with the new image's digest. Details: [3_2/README.md](3_2/README.md).
+
 ## Project links
 
-- Render cloud application from 1.16 [https://uhel-devops-with-docker.onrender.com/](https://uhel-devops-with-docker.onrender.com/)
+- Exercise 3.2 on Render: [https://uhel-devops-express-app.onrender.com/](https://uhel-devops-express-app.onrender.com/)
+- Exercise 1.16 on Render: [https://uhel-devops-with-docker.onrender.com/](https://uhel-devops-with-docker.onrender.com/)
 
 ## AI usage
 

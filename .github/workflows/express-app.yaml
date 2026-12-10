@@ -111,6 +111,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./3_1
@@ -121,3 +122,20 @@ jobs:
             ${{ vars.DOCKERHUB_USERNAME }}/demo-express-app:${{ github.sha }}
           sbom: true
           provenance: mode=max
+
+      # Exercise 3.2: tell Render to deploy the exact image just pushed (by digest, not :latest).
+      # The deploy hook URL is a secret: anyone who has it can trigger deploys.
+      - name: Deploy to Render
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/demo-express-app@${{ steps.build.outputs.digest }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK secret is not set"; exit 1
+          fi
+          echo "Deploying $IMAGE"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' --get \
+            --data-urlencode "imgURL=$IMAGE" "$RENDER_DEPLOY_HOOK")"
+          echo "Render responded: HTTP $status"
+          # 200 = deploy started, 202 = queued behind a running deploy
+          [ "$status" = "200" ] || [ "$status" = "202" ]
