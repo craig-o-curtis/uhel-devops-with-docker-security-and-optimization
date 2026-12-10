@@ -263,3 +263,21 @@ unset DOCKER_PWD
 ```
 
 - Check an image before using it: `docker scout quickview registry://docker:git`.
+
+## Optimized project (3.5–3.9)
+
+### 3.5: Non-root user (`3_5/`)
+
+Create a user, then switch to it as the last step: `RUN useradd -m appuser` then `USER appuser`.
+
+```Dockerfile
+# ... install, COPY, build as root ...
+RUN useradd -m appuser
+USER appuser
+CMD [...]
+```
+
+- The lesson also does `RUN chown appuser .`. **We skip it:** files stay root-owned, so the app can read but not modify its own code. Only `chown` a folder the app really must write to.
+- Put `USER` after every build step: `apt-get`, `npm install -g` and `go build` still need root.
+- The apps come from `code/` (no copies). Build from the repo root as context: `docker build -t frontend -f Dockerfile.frontend ..` (run in `3_5/`).
+- Test: `bash tests/test_3_05_nonroot_dockerfiles.sh`. It checks `USER`, runs `id -u` in the container, and presses the "backend" button with Playwright.
