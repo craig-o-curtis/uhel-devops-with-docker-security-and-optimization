@@ -1,0 +1,17 @@
+FROM golang:1.16
+
+WORKDIR /myproject
+
+COPY code/example-backend .
+
+ENV PORT=8080
+ENV REQUEST_ORIGIN=http://localhost:5001
+
+RUN go build
+
+# 3.5 Non-root user; binary stays root-owned (read-only for the process)
+RUN useradd -m appuser
+USER appuser
+
+EXPOSE 8080
+CMD ["./server"]

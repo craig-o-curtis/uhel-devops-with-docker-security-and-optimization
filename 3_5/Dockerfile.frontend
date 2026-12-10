@@ -1,0 +1,22 @@
+FROM ubuntu:20.04
+
+WORKDIR /myapp
+
+RUN apt-get update
+RUN apt-get install -y curl
+RUN curl -sL https://deb.nodesource.com/setup_16.x | bash
+RUN apt-get install -y nodejs
+
+COPY code/example-frontend .
+ENV REACT_APP_BACKEND_URL=http://localhost:8080
+
+RUN npm install
+RUN npm run build
+RUN npm install -g serve
+
+# 3.5 Non-root user; app files stay root-owned (read-only for the process)
+RUN useradd -m appuser
+USER appuser
+
+EXPOSE 5001
+CMD ["serve", "-s", "-l", "5001", "build"]
