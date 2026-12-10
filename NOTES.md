@@ -268,16 +268,129 @@ unset DOCKER_PWD
 
 ### 3.5: Non-root user (`3_5/`)
 
-Create a user, then switch to it as the last step: `RUN useradd -m appuser` then `USER appuser`.
+**TL;DR:** build as root, then switch to a normal user right before `CMD`.
 
 ```Dockerfile
-# ... install, COPY, build as root ...
+# ... install + build as root ...
 RUN useradd -m appuser
 USER appuser
 CMD [...]
 ```
 
-- The lesson also does `RUN chown appuser .`. **We skip it:** files stay root-owned, so the app can read but not modify its own code. Only `chown` a folder the app really must write to.
-- Put `USER` after every build step: `apt-get`, `npm install -g` and `go build` still need root.
-- The apps come from `code/` (no copies). Build from the repo root as context: `docker build -t frontend -f Dockerfile.frontend ..` (run in `3_5/`).
-- Test: `bash tests/test_3_05_nonroot_dockerfiles.sh`. It checks `USER`, runs `id -u` in the container, and presses the "backend" button with Playwright.
+- No `chown`: the app can run its files but not change them.
+- Alpine: `adduser -D appuser`. `node` images: `USER node`. `scratch`: `USER 10001`.
+- Check: `docker exec <container> id -u` must not be `0`.
+- Test: `bash tests/test_3_05_nonroot_dockerfiles.sh`.
+
+### 3.6: Optimizing images
+
+**TL;DR:** smaller image = faster pulls + less to attack. Same `yt-dlp` image, step by step:
+
+| Step                                        | Size   |
+| ------------------------------------------- | ------ |
+| Lesson start: Ubuntu, one `RUN` per command | 869 MB |
+| Merge `RUN`s into one                       | 866 MB |
+| + delete apt lists, purge `curl`            | 803 MB |
+| + `--no-install-recommends` (ours)          | 575 MB |
+| Alpine + `pip install` (ours, best)         | 195 MB |
+
+#### Rules
+
+1. **One `RUN` per job, cleanup in the same `RUN`.** A file deleted in a later `RUN` still sits in the earlier layer.
+2. **Install only what you need:** `apt-get install --no-install-recommends`, `apk add --no-cache`.
+3. **Remove build tools after use:** `apt-get purge -y --auto-remove curl`.
+4. **Small base image:** `alpine` or `slim`. Never `:onbuild` or the full image.
+5. **Multi-stage** (3.8/3.9): build in a big image, copy only the result into a small one (`alpine`, `scratch`).
+6. **Pin versions** (`yt-dlp==2026.12.06`), not `latest`: builds repeat the same way.
+
+#### Best Ubuntu version (575 MB)
+
+```Dockerfile
+FROM ubuntu:24.04
+WORKDIR /mydir
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl python3 ffmpeg && \
+    curl -fL https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp -o /usr/local/bin/yt-dlp && \
+    chmod a+rx /usr/local/bin/yt-dlp && \
+    apt-get purge -y --auto-remove curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    useradd -m appuser && \
+    chown appuser .
+USER appuser
+ENTRYPOINT ["/usr/local/bin/yt-dlp"]
+```
+
+- `curl -f`: fail on a 404 instead of saving the error page as the program.
+- `chown appuser .` is needed here: yt-dlp writes downloads into `/mydir`.
+
+#### Most optimized (195 MB)
+
+```Dockerfile
+FROM python:3.13-alpine
+WORKDIR /mydir
+RUN apk add --no-cache ffmpeg && \
+    pip install --no-cache-dir yt-dlp==2026.12.06 && \
+    adduser -D appuser && \
+    chown appuser .
+USER appuser
+ENTRYPOINT ["yt-dlp"]
+```
+
+- No `curl` at all: `pip` downloads over HTTPS and checks the package.
+- Check sizes: `docker image ls`. Find the big layer: `docker image history <image>`.
+
+#### Builder pattern (Go example, for 3.9)
+
+```Dockerfile
+FROM golang:alpine AS build
+WORKDIR /app
+COPY . .
+# CGO_ENABLED=0 = pure Go, no C libraries: the binary needs nothing else to run
+RUN CGO_ENABLED=0 go build -o goapp
+
+# scratch = a totally empty image (no shell, no OS files, nothing to attack)
+FROM scratch
+COPY --from=build /app/goapp /goapp
+# 10001 = any non-root user id (root is 0). scratch has no useradd, so use a number
+USER 10001
+EXPOSE 8080
+ENTRYPOINT ["/goapp"]
+```
+
+- **`CGO_ENABLED=0`:** Go normally links some C system libraries (for DNS, for example). `scratch` has none, so a binary built with C libraries fails to start there. `0` turns that off, so the binary is self-contained.
+- **`scratch`:** the final image holds only `goapp`, a few MB. No shell either, so `docker exec ... sh` won't work. That's the point: an attacker gets no tools.
+- **`10001`:** a made-up user id. It doesn't need to exist in `/etc/passwd`: Docker just runs the process with that number. Anything except `0` is non-root. A high number avoids clashing with real users on the host (those start at 1000).
+- Use `COPY`, not `ADD` (`ADD` can also fetch URLs and unpack archives, which is surprising). Write `ENTRYPOINT`/`CMD` as `["a", "b"]` (exec form), so the app gets stop signals directly.
+
+#### Exercise 3.6: our frontend + backend (`3_6/`)
+
+**TL;DR:** same base images (Ubuntu / Go), one `RUN`, delete what's not needed at runtime **in that same `RUN`**.
+
+| Image    | 3.5    | 3.6    |
+| -------- | ------ | ------ |
+| Frontend | 622 MB | 220 MB |
+| Backend  | 934 MB | 884 MB |
+
+Frontend:
+
+- `COPY` + `ENV` moved **above** the single `RUN` (the build needs the code and `REACT_APP_BACKEND_URL`).
+- `--no-install-recommends`: biggest saving. Needs `ca-certificates` added so `curl` trusts HTTPS.
+- `npm ci`: installs exactly what's in `package-lock.json`.
+- After the build, delete `src`, `node_modules`, the npm cache, `curl` and the apt lists. Only `build/` + `serve` are left.
+- Downside: any code change re-runs the whole install (no layer caching). Fine here, multi-stage (3.8) fixes it.
+
+Backend:
+
+- `go build -o /usr/local/bin/server`, then `rm -rf /myproject/*`: all source gone, including `cache/`.
+- Also delete Go's build cache (`/root/.cache`) and modules (`/go/pkg/mod`).
+- Still big: the `golang` image itself is ~800 MB. 3.7 (Alpine) and 3.9 (`scratch`) fix that.
+
+Security extras (beyond the exercise):
+
+- Newer bases: `ubuntu:24.04`, `golang:1.25` (20.04 and 1.16 get no more fixes). Costs ~35 MB / ~77 MB.
+- `serve@14.2.8` pinned: a global install of "latest" can pull in a hijacked release.
+- `useradd -r -s /usr/sbin/nologin appuser`: system user, no home folder, no login shell.
+- **Kept on purpose:** Node 16 (`react-scripts 4` needs it), `curl | bash` for NodeSource (the course's install, gone in 3.7).
+- Not pnpm: the app has `package-lock.json` (npm). pnpm would pick fresh versions and could break the old build.
+
+Test: `bash tests/test_3_06_optimized_images.sh`. It checks the base images, 1 `RUN` in the frontend, no `/myapp/src` and no `/myproject/cache`, then presses the button.
