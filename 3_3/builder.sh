@@ -1,7 +1,7 @@
 #!/bin/sh
 
 if [ "$#" -ne 2 ]; then
-  echo "Usage: ./builder.sh <github-owner/repo> <dockerhub-user/repo>"
+  echo "Usage: $0 <github-owner/repo> <dockerhub-user/repo>" >&2
   exit 1
 fi
 
