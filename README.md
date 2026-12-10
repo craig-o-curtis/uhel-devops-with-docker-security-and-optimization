@@ -11,7 +11,9 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 | `3_2/`                               | **Exercise 3.2:** deploy the same app to Render       |
 | `3_3/`                               | **Exercise 3.3:** builder script (clone, build, push) |
 | `3_4/`                               | **Exercise 3.4:** the builder script in a container   |
-| `3_5/` … `3_89/`                     | Exercises 3.5–3.9 (course submission layout)          |
+| `3_5/`                               | **Exercise 3.5:** frontend + backend as non-root      |
+| `3_6/`                               | **Exercise 3.6:** smaller frontend + backend images   |
+| `3_7/`, `3_89/`                      | Exercises 3.7–3.9 (course submission layout)          |
 | `code/`                              | Course example apps (from the template)               |
 | `tests/`                             | Course tests for 3.3–3.9                              |
 | `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render     |
@@ -84,6 +86,45 @@ unset DOCKER_PWD
 | (not covered)                                | `.dockerignore` allowlist: only `builder.sh`                 | Nothing but the script can ever end up in the image                                                                                                |
 
 Mounting `docker.sock` gives the container full control of the host's Docker, which is effectively root. The exercise requires it, so the container is run with `--rm` only when needed, and only for repos I trust.
+
+## Exercises 3.5–3.6: Course example frontend and backend
+
+Both exercises build the course's example apps from [`code/`](code/), using the repo root as build context:
+
+```sh
+cd 3_6
+docker build -t frontend -f Dockerfile.frontend ..
+docker build -t backend -f Dockerfile.backend ..
+docker run -d -p 8080:8080 backend
+docker run -d -p 5001:5001 frontend   # open http://localhost:5001
+```
+
+The frontend runs on port 5001 (5000 is taken by AirPlay on macOS), and the backend allows requests from it with `REQUEST_ORIGIN=http://localhost:5001`.
+
+### 3.5: Non-root user
+
+[`3_5/`](3_5/) builds as root, then switches to `appuser` before starting the app. App files stay owned by root, so the running app can read its code but can't change it.
+
+### 3.6: Smaller images
+
+[`3_6/`](3_6/) keeps the same kind of base images (Ubuntu for the frontend, Go for the backend), joins the build into a single `RUN` and deletes everything not needed at runtime in that same step.
+
+| Image    | 3.5    | 3.6    | What was removed                                         |
+| -------- | ------ | ------ | -------------------------------------------------------- |
+| Frontend | 622 MB | 220 MB | `src`, `node_modules`, npm cache, `curl`, apt lists      |
+| Backend  | 934 MB | 884 MB | All source (incl. `cache/`), Go build cache, Go modules  |
+
+The backend stays large because the `golang` base image alone is about 800 MB. Exercises 3.7–3.9 replace it.
+
+Security choices beyond the exercise:
+
+| Course version                  | Here                                       | Why                                                        |
+| ------------------------------- | ------------------------------------------ | ---------------------------------------------------------- |
+| `ubuntu:20.04`, `golang:1.16`   | `ubuntu:24.04`, `golang:1.25`              | The old versions no longer get security fixes              |
+| `npm install -g serve` (latest) | `serve@14.2.8`, pinned                     | A build can't silently pull in a new, possibly bad release |
+| `useradd -m appuser`            | `useradd -r -s /usr/sbin/nologin appuser`  | System user with no home folder and no login shell         |
+
+Node.js stays on version 16 because the app's `react-scripts 4` doesn't build on newer versions.
 
 ## Project links
 
