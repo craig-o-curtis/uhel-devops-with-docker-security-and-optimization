@@ -36,7 +36,11 @@ See [Demo Node app: security upgrades](3_1/README.md#security-upgrades).
 git push → GitHub Actions → Docker Hub → Render deploy hook → updated app on Render
 ```
 
-The same pipeline ends by calling Render's deploy hook with the new image's digest. Details: [3_2/README.md](3_2/README.md).
+- **What triggers a deploy:** every push to `main` that changes the app (`3_1/`) or the workflow. Pushes that change only docs don't redeploy, because there's nothing new to deploy.
+- **How:** the same GitHub Actions workflow as 3.1 ([express-app.yaml](.github/workflows/express-app.yaml)). After pushing the image to Docker Hub, its last step calls Render's deploy hook with the new image's digest, so Render runs exactly the image that passed the checks. It's a single `curl` call, so no extra third-party Action is needed.
+- **Which app:** instead of the 1.16 app, this deploys the hardened Express app from 3.1 to a new Render service. The 1.16 app is left untouched at its own URL (see Project links).
+
+Details and setup: [3_2/README.md](3_2/README.md).
 
 ## Project links
 
