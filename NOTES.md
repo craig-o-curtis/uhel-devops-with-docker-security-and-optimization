@@ -212,3 +212,7 @@ git push --force-with-lease origin main other-branch
 - Changes every commit SHA. Anyone else with a clone must re-clone.
 - **Pull requests keep their own copy** of the old commits. Only GitHub Support (or deleting the repo) removes those.
 - Assume the old email was already scraped. Rewriting stops future exposure, it can't undo past exposure.
+
+### eEview tips
+
+- make a script executable with `chmod +x dir/script-name.sh
