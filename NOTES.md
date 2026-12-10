@@ -213,6 +213,53 @@ git push --force-with-lease origin main other-branch
 - **Pull requests keep their own copy** of the old commits. Only GitHub Support (or deleting the repo) removes those.
 - Assume the old email was already scraped. Rewriting stops future exposure, it can't undo past exposure.
 
-### eEview tips
+### Review tips
 
-- make a script executable with `chmod +x dir/script-name.sh
+- Make a script executable: `chmod +x dir/script-name.sh` (git keeps the flag).
+
+## Building images from inside a container
+
+### 3.3: builder script (`3_3/builder.sh`)
+
+`./builder.sh <github-owner/repo> <dockerhub-user/repo>`: clone → build → push.
+
+- `set -eu`: stop on the first error (never push after a failed build).
+- `mktemp -d` + `trap … EXIT`: unique temp folder, always deleted.
+- `git clone --depth 1 "https://github.com/$1"`: latest commit only.
+- Quote every variable. `#!/bin/sh`, not bash (3.4's Alpine image may not have bash).
+- Test: `bash tests/test_3_03_builder_script.sh`. It fakes `git`/`docker`, so nothing is really pushed.
+
+### 3.4: the same script inside a container (`3_4/`)
+
+The container gets the host's Docker by mounting the socket: `-v /var/run/docker.sock:/var/run/docker.sock`.
+
+#### Security audit of the lesson
+
+| Lesson does                   | Risk                                                                       | Our fix                                                                |
+| ----------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Mounts `docker.sock`          | Container controls host Docker = root on the host. `:ro` does NOT limit it | Unavoidable here. `--rm`, run only when needed, trusted repos only     |
+| `-e DOCKER_PWD=password_here` | Password in shell history, `ps`, `docker inspect`                          | Token typed into a hidden prompt, passed as `-e DOCKER_PWD` (no value) |
+| Real password                 | Can't revoke without changing your password                                | Separate Read & Write token, delete after the course                   |
+| Base image `docker:git`       | Stale tag: **45 critical, 160 high**; ships a full Docker daemon           | `docker:29.10.1-cli` pinned by digest: **0 critical, 7 high**          |
+| Builds any repo's Dockerfile  | Its commands run on your Docker                                            | Only build repos you trust                                             |
+| (login not covered)           | Password as a command argument leaks                                       | `docker login --password-stdin`, `docker logout` on exit               |
+
+- The 7 high in `docker:cli` are in Docker's own Go tools: 5 have no fix yet, 2 need a new Docker release.
+- Non-root user: skipped. With the socket mounted the container is root-equivalent anyway.
+- `.dockerignore` allowlist (`*`, `!builder.sh`): only the script goes into the image.
+- **No credentials stored** for 3.4: not in the repo, `.env` or GitHub secrets. The course test uses dummy values.
+
+#### Run it
+
+```sh
+bash tests/test_3_04_dockerized_builder.sh   # course test (needs Docker running)
+
+docker build -t builder 3_4
+read -rs DOCKER_PWD && export DOCKER_PWD   # paste an access token; nothing is shown
+docker run --rm -e DOCKER_USER=craigocurtis -e DOCKER_PWD \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  builder mluukkai/express_app craigocurtis/testing
+unset DOCKER_PWD
+```
+
+- Check an image before using it: `docker scout quickview registry://docker:git`.

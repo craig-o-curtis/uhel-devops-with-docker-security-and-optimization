@@ -4,16 +4,18 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 
 ## Contents
 
-| Path                                 | What                                              |
-| ------------------------------------ | ------------------------------------------------- |
-| `NOTES.md`                           | Study notes                                       |
-| `3_1/`                               | **Exercise 3.1:** demo Node.js app + its pipeline |
-| `3_2/`                               | **Exercise 3.2:** deploy the same app to Render   |
-| `3_3/` … `3_89/`                     | Exercises 3.3–3.9 (course submission layout)      |
-| `code/`                              | Course example apps (from the template)           |
-| `tests/`                             | Course tests for 3.3–3.9                          |
-| `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render |
-| `.github/workflows/tests.yml`        | Course tests, run on every push                   |
+| Path                                 | What                                                  |
+| ------------------------------------ | ----------------------------------------------------- |
+| `NOTES.md`                           | Study notes                                           |
+| `3_1/`                               | **Exercise 3.1:** demo Node.js app + its pipeline     |
+| `3_2/`                               | **Exercise 3.2:** deploy the same app to Render       |
+| `3_3/`                               | **Exercise 3.3:** builder script (clone, build, push) |
+| `3_4/`                               | **Exercise 3.4:** the builder script in a container   |
+| `3_5/` … `3_89/`                     | Exercises 3.5–3.9 (course submission layout)          |
+| `code/`                              | Course example apps (from the template)               |
+| `tests/`                             | Course tests for 3.3–3.9                              |
+| `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render     |
+| `.github/workflows/tests.yml`        | Course tests, run on every push                       |
 
 ## Exercise 3.1: Deployment pipeline
 
@@ -41,6 +43,47 @@ git push → GitHub Actions → Docker Hub → Render deploy hook → updated ap
 - **Which app:** instead of the 1.16 app, this deploys the hardened Express app from 3.1 to a new Render service. The 1.16 app is left untouched at its own URL (see Project links).
 
 Details and setup: [3_2/README.md](3_2/README.md).
+
+## Exercise 3.3: Builder script
+
+[`3_3/builder.sh`](3_3/builder.sh) clones a GitHub repo, builds the Dockerfile in its root, and pushes the image to Docker Hub:
+
+```sh
+./3_3/builder.sh mluukkai/express_app craigocurtis/testing
+```
+
+It stops at the first error, so it never pushes after a failed clone or build. It clones into a temp folder that is always deleted afterwards.
+
+## Exercise 3.4: Building images from inside a container
+
+[`3_4/`](3_4/) packages the builder script in an image. The container uses the host's Docker through the mounted socket.
+
+```sh
+docker build -t builder 3_4
+read -rs DOCKER_PWD && export DOCKER_PWD   # paste an access token; nothing is shown
+docker run --rm -e DOCKER_USER=craigocurtis -e DOCKER_PWD \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  builder mluukkai/express_app craigocurtis/testing
+unset DOCKER_PWD
+```
+
+**No Docker Hub credentials are stored for this exercise**: not in the repo, not in a `.env` file, not in GitHub secrets.
+
+- The course test (local and in GitHub Actions) uses fake `git`/`docker` commands with dummy credentials, so it needs none.
+- For a real run, the access token is typed into a hidden prompt (`read -rs`) and exists only in that terminal session.
+- `-e DOCKER_PWD` with no `=value` passes it from the shell, so it never appears on the command line or in shell history.
+- `DOCKER_USER` / `DOCKER_PWD` are the names the course requires. `DOCKER_PWD` holds a revocable **access token**, never the account password.
+
+### Security choices
+
+| Lesson                                       | Here                                                         | Why                                                                                                                                                |
+| -------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Base image `docker:git`                      | `docker:29.10.1-cli`, pinned by digest                       | `docker:git` is a stale tag with 45 critical and 160 high vulnerabilities, plus a full Docker daemon. The CLI image has git, no daemon, 0 critical |
+| `-e DOCKER_PWD=password` on the command line | Access token from a hidden prompt, passed as `-e DOCKER_PWD` | Never stored on disk, in history or in CI; the token can be revoked                                                                                |
+| (login not specified)                        | `docker login --password-stdin`, `docker logout` on exit     | The token never appears as a command argument or stays saved in the container                                                                      |
+| (not covered)                                | `.dockerignore` allowlist: only `builder.sh`                 | Nothing but the script can ever end up in the image                                                                                                |
+
+Mounting `docker.sock` gives the container full control of the host's Docker, which is effectively root. The exercise requires it, so the container is run with `--rm` only when needed, and only for repos I trust.
 
 ## Project links
 
