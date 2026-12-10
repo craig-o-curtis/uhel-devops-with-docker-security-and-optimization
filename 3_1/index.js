@@ -2,7 +2,7 @@ const express = require("express");
 const app = express();
 
 app.get("/", (req, res) => {
-  res.send("<h1>Hello from the CI/CD updated deployment pipeline!</h1>");
+  res.send("<h1>Hello from Render via the CI/CD pipeline!</h1>");
 });
 
 const PORT = 8080;
