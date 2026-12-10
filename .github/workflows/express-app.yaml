@@ -1,9 +1,13 @@
 name: Release Node.js app
 
+# check:   every push and PR that touches the app. Builds and tests, never pushes.
+# release: only on main, only after check passes. Pushes to Docker Hub.
 on:
   push:
-    branches:
-      - main
+    paths:
+      - "3_1/**"
+      - ".github/workflows/express-app.yaml"
+  pull_request:
     paths:
       - "3_1/**"
       - ".github/workflows/express-app.yaml"
@@ -12,8 +16,81 @@ on:
 permissions:
   contents: read
 
+env:
+  TEST_IMAGE: express-app:ci
+
 jobs:
-  build:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compose file is valid
+        run: docker compose -f 3_1/docker-compose.yaml config --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Build for this runner only and load it into Docker so we can test it.
+      # No login, no push: this job has no Docker Hub credentials at all.
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./3_1
+          load: true
+          push: false
+          tags: ${{ env.TEST_IMAGE }}
+
+      - name: Image runs as non-root user
+        run: |
+          user="$(docker image inspect -f '{{.Config.User}}' "$TEST_IMAGE")"
+          echo "Image user: ${user:-<none>}"
+          [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "0" ]
+
+      - name: Image has no npm or npx
+        run: |
+          docker run --rm --entrypoint sh "$TEST_IMAGE" -c \
+            'for c in npm npx; do if command -v "$c"; then echo "found $c"; exit 1; fi; done; echo "npm/npx not present"'
+
+      # Same hardening as docker-compose.yaml, so we test what we actually run
+      - name: Start app with production hardening
+        run: |
+          docker run -d --name express-app-ci --init \
+            --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            -p 127.0.0.1:8080:8080 "$TEST_IMAGE"
+
+      - name: Health check (HTTP 200 and expected page)
+        run: |
+          for _ in $(seq 1 15); do
+            if body="$(curl -fsS http://127.0.0.1:8080/)"; then
+              echo "Response: $body"
+              echo "$body" | grep -q "<h1>" && exit 0
+              echo "Unexpected response body"; exit 1
+            fi
+            sleep 1
+          done
+          echo "App did not respond within 15s"; exit 1
+
+      - name: Running process is not root
+        run: |
+          uid="$(docker exec express-app-ci id -u)"
+          echo "Process UID: $uid"
+          [ "$uid" != "0" ]
+
+      - name: Show app logs on failure
+        if: failure()
+        run: docker logs express-app-ci || true
+
+      - name: Clean up
+        if: always()
+        run: docker rm -f express-app-ci || true
+
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
