@@ -1,0 +1,17 @@
+FROM golang:1.25-alpine
+
+WORKDIR /myproject
+
+COPY code/example-backend .
+
+ENV PORT=8080
+ENV REQUEST_ORIGIN=http://localhost:5001
+
+RUN go build -o /usr/local/bin/server && \
+    rm -rf /myproject/* /root/.cache /go/pkg/mod && \
+    adduser -S -D -H -s /sbin/nologin appuser
+
+USER appuser
+
+EXPOSE 8080
+CMD ["server"]

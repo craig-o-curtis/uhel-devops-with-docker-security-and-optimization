@@ -13,7 +13,8 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 | `3_4/`                               | **Exercise 3.4:** the builder script in a container   |
 | `3_5/`                               | **Exercise 3.5:** frontend + backend as non-root      |
 | `3_6/`                               | **Exercise 3.6:** smaller frontend + backend images   |
-| `3_7/`, `3_89/`                      | Exercises 3.7–3.9 (course submission layout)          |
+| `3_7/`                               | **Exercise 3.7:** Alpine-based Node and Go images     |
+| `3_89/`                              | Exercises 3.8–3.9 (course submission layout)          |
 | `code/`                              | Course example apps (from the template)               |
 | `tests/`                             | Course tests for 3.3–3.9                              |
 | `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render     |
@@ -87,12 +88,12 @@ unset DOCKER_PWD
 
 Mounting `docker.sock` gives the container full control of the host's Docker, which is effectively root. The exercise requires it, so the container is run with `--rm` only when needed, and only for repos I trust.
 
-## Exercises 3.5–3.6: Course example frontend and backend
+## Exercises 3.5–3.7: Course example frontend and backend
 
 Both exercises build the course's example apps from [`code/`](code/), using the repo root as build context:
 
 ```sh
-cd 3_6
+cd 3_7   # or 3_5, 3_6
 docker build -t frontend -f Dockerfile.frontend ..
 docker build -t backend -f Dockerfile.backend ..
 docker run -d -p 8080:8080 backend
@@ -125,6 +126,21 @@ Security choices beyond the exercise:
 | `useradd -m appuser`            | `useradd -r -s /usr/sbin/nologin appuser`  | System user with no home folder and no login shell         |
 
 Node.js stays on version 16 because the app's `react-scripts 4` doesn't build on newer versions.
+
+### 3.7: Preinstalled Alpine images
+
+[`3_7/`](3_7/) swaps the base images for official ones that already include Node.js or Go, in their small Alpine Linux variants. The manual Node.js install (apt, curl, the NodeSource script run as root) is gone completely.
+
+| Image    | 3.6    | 3.7    | Base image            |
+| -------- | ------ | ------ | --------------------- |
+| Frontend | 220 MB | 121 MB | `node:16-alpine`      |
+| Backend  | 884 MB | 232 MB | `golang:1.25-alpine`  |
+
+- **Frontend** runs as the image's built-in `node` user, so no user needs to be created.
+- **Backend** creates a system user with Alpine's `adduser -S -D -H -s /sbin/nologin appuser`: no password, no home folder, no login shell.
+- The 3.6 cleanup stays: one `RUN`, then delete the source, `node_modules` and build caches.
+
+The backend still contains the whole Go compiler, which isn't needed to run the app. Exercise 3.9 removes it with a multi-stage build.
 
 ## Project links
 

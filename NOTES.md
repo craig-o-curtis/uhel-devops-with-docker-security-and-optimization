@@ -282,6 +282,26 @@ CMD [...]
 - Check: `docker exec <container> id -u` must not be `0`.
 - Test: `bash tests/test_3_05_nonroot_dockerfiles.sh`.
 
+#### `chown` vs `chmod`
+
+Every file has an **owner** and **permissions** (what the owner, the group and everyone else may do).
+
+| Command | Changes                | Example                         | Meaning                                   |
+| ------- | ---------------------- | ------------------------------- | ----------------------------------------- |
+| `chown` | **who** owns the file  | `chown appuser .`               | `appuser` now owns the current folder     |
+| `chmod` | **what** people can do | `chmod a+rx /usr/local/bin/app` | everyone (`a`) can read (`r`) + run (`x`) |
+
+- `chown` = **ch**ange **own**er. `chmod` = **ch**ange **mod**e (permissions).
+- `chmod` letters: `u` owner, `g` group, `o` others, `a` all. `r` read, `w` write, `x` execute (run a file / enter a folder). `+` adds, `-` removes.
+- Numbers mean the same: `chmod 755` = owner `rwx`, everyone else `r-x`. `644` = owner `rw-`, everyone else `r--`.
+- See both: `ls -l` → `-rwxr-xr-x 1 root root ... app` = permissions, then owner, then group.
+
+In Dockerfiles:
+
+- `chmod a+x` after downloading a program: files arrive without the "run" permission.
+- `chown appuser <folder>` only for a folder the app must **write** to (yt-dlp saving videos to `/mydir`).
+- Our 3.5/3.6 apps only read their files, so no `chown`: root owns them, `appuser` can read and run them but not change them.
+
 ### 3.6: Optimizing images
 
 **TL;DR:** smaller image = faster pulls + less to attack. Same `yt-dlp` image, step by step:
@@ -328,7 +348,9 @@ ENTRYPOINT ["/usr/local/bin/yt-dlp"]
 ```Dockerfile
 FROM python:3.13-alpine
 WORKDIR /mydir
+# --no-cache: don't keep apk's package list in the image (see 3.7 below)
 RUN apk add --no-cache ffmpeg && \
+    # --no-cache-dir: same idea for pip, don't keep downloaded packages
     pip install --no-cache-dir yt-dlp==2026.12.06 && \
     adduser -D appuser && \
     chown appuser .
@@ -394,3 +416,117 @@ Security extras (beyond the exercise):
 - Not pnpm: the app has `package-lock.json` (npm). pnpm would pick fresh versions and could break the old build.
 
 Test: `bash tests/test_3_06_optimized_images.sh`. It checks the base images, 1 `RUN` in the frontend, no `/myapp/src` and no `/myproject/cache`, then presses the button.
+
+### 3.7: Alpine + preinstalled images
+
+**TL;DR:** swap the base image for a tiny one. Same `yt-dlp` image:
+
+| Base                                  | Size   |
+| ------------------------------------- | ------ |
+| `ubuntu:24.04` (lesson, cleaned up)   | 803 MB |
+| `alpine:3.21` + `apk add python3`     | 176 MB |
+| `python:3.12-alpine` (Python ready)   | 181 MB |
+
+**Alpine** = ~8 MB Linux. Small because it uses `musl` (instead of `glibc`) and `busybox` (one small program for all the basic commands). Catch: some software built for normal Linux doesn't run on it.
+
+#### Alpine version
+
+```Dockerfile
+FROM alpine:3.21
+
+WORKDIR /mydir
+
+# apk = Alpine's package manager (like apt-get on Ubuntu). add = install
+# --no-cache = download the package list, use it, then throw it away.
+#   Same result as Ubuntu's "apt-get update ... && rm -rf /var/lib/apt/lists/*",
+#   but in one flag: no "apk update" before, no cleanup after
+RUN apk add --no-cache curl ffmpeg python3 ca-certificates && \
+    curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && \
+    chmod a+x /usr/local/bin/yt-dlp && \
+    # no useradd on Alpine. -D = no password, don't ask questions
+    adduser -D appuser && \
+    chown appuser . && \
+    # apk del = uninstall (curl was only needed for the download)
+    apk del curl
+
+USER appuser
+
+ENTRYPOINT ["/usr/local/bin/yt-dlp"]
+```
+
+```bash
+docker build -t yt-dlp:alpine-3.21 -f Dockerfile.alpine .
+docker run -v "$(pwd):/mydir" yt-dlp:alpine-3.21 <video-url>
+docker image history yt-dlp:alpine-3.21   # which layer is big
+```
+
+- Package names are mostly the same as Ubuntu. Look them up: [pkgs.alpinelinux.org](https://pkgs.alpinelinux.org/packages).
+- Lesson's version downloads `latest` with `curl -L` (no `-f`). Better: pin the version, `curl -fL` (see 3.6's "Most optimized").
+
+#### Preinstalled environment: `python:3.12-alpine`
+
+Same Dockerfile, two changes: `FROM python:3.12-alpine`, and drop `python3` from `apk add` (already in the image).
+
+- 5 MB bigger than installing Python yourself, but less to maintain: the image's makers keep Python set up and updated.
+- Same idea for other languages: `node:16-alpine`, `golang:1.25-alpine`.
+
+#### Tags: publish variants side by side
+
+```bash
+docker image tag yt-dlp:alpine-3.21 <username>/yt-dlp:alpine-3.21
+docker image push <username>/yt-dlp:alpine-3.21
+
+# or replace :latest (careful: people using it get Alpine instead of Ubuntu)
+docker image tag yt-dlp:python-alpine <username>/yt-dlp
+docker image push <username>/yt-dlp
+```
+
+- No tag = `:latest`. It just means "last one pushed", not "newest version" or "stable". Pin real tags in `FROM`.
+
+#### Exercise 3.7: our frontend + backend (`3_7/`)
+
+**TL;DR:** official images with Node / Go already installed, Alpine flavor. No more installing Node by hand.
+
+| Image    | 3.6    | 3.7    | Base                 |
+| -------- | ------ | ------ | -------------------- |
+| Frontend | 220 MB | 121 MB | `node:16-alpine`     |
+| Backend  | 884 MB | 232 MB | `golang:1.25-alpine` |
+
+Frontend:
+
+```Dockerfile
+FROM node:16-alpine
+WORKDIR /myapp
+COPY code/example-frontend .
+ENV REACT_APP_BACKEND_URL=http://localhost:8080
+RUN npm ci && \
+    npm run build && \
+    npm i -g serve@14.2.8 && \
+    rm -rf src node_modules /root/.npm
+# the node image already has a non-root user called "node" (uid 1000)
+USER node
+EXPOSE 5001
+CMD ["serve", "-s", "-l", "5001", "build"]
+```
+
+- Gone: `apt-get`, `curl`, the NodeSource `curl | bash` script. The test fails if `apt` or `nodesource` appears anywhere.
+- Node must stay 16 (`node:16-alpine`): `react-scripts 4` breaks on newer Node.
+
+Backend: same as 3.6, only two lines change:
+
+```Dockerfile
+FROM golang:1.25-alpine
+...
+    adduser -S -D -H -s /sbin/nologin appuser
+```
+
+| `adduser` flag     | Meaning                              | Ubuntu `useradd` equivalent |
+| ------------------ | ------------------------------------ | --------------------------- |
+| `-S`               | system user                          | `-r`                        |
+| `-D`               | no password, no questions            | (default)                   |
+| `-H`               | no home folder                       | (default with `-r`)         |
+| `-s /sbin/nologin` | no login shell (`/sbin` on Alpine)   | `-s /usr/sbin/nologin`      |
+
+- Still 232 MB: the Go compiler is in the image, but the app only needs the binary. 3.9 fixes it (`FROM scratch`).
+
+Test: `bash tests/test_3_07_prebuilt_images.sh`. Checks `node:16*alpine*`, `golang:*alpine*`, no `apt`/`nodesource`, non-root (frontend uid 1000, backend uid 100), then presses the button. Passes locally.
