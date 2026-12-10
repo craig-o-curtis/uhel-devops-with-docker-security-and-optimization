@@ -103,16 +103,18 @@ Watches your running containers, pulls new images, restarts them.
 - Docker Hub: 2FA on, CI uses an access token, not your password.
 - Stop it when done: `docker rm -f watchtower`.
 
-### Repos: 2 total, 1 new
+### Repo: one repo for everything
 
-| Exercise                   | Where                                                       |
-| -------------------------- | ----------------------------------------------------------- |
-| 3.1 pipeline               | **This repo** (`projects/express-app`)                      |
-| 3.2 cloud deploy           | **This repo** (new folder for the 1.16 app)                 |
-| 3.3+ scripts & Dockerfiles | **New submission repo** (required: copy of course template) |
+This repo is also the **submission repo**: it holds the course template (`tests/`, `code/`, `3_3/` … `3_89/`, `.github/workflows/tests.yml`) plus our own folders.
 
-- Submission repo must match the template layout (`tests/`, `3_3/`, …) for the auto-tests. Keep 3.1/3.2 out of it.
-- 3.1/3.2 just say "a link to the repository", so any repo works.
+| Exercise                   | Folder                                          |
+| -------------------------- | ----------------------------------------------- |
+| 3.1 pipeline               | `3_1/` (+ `.github/workflows/express-app.yaml`) |
+| 3.2 cloud deploy           | `3_2/` (to do)                                  |
+| 3.3+ scripts & Dockerfiles | `3_3/` … `3_89/` (auto-tested)                  |
+
+- Tests find files from the repo root (`3_3/builder.sh`, …), so extra folders don't affect them.
+- `tests.yml` runs every test on every push: tests for unfinished exercises fail until they're done.
 
 ### 3.1 progress
 
@@ -176,7 +178,7 @@ docker scout cves --only-severity critical,high registry://craigocurtis/demo-exp
 start in watchtower
 
 ```bash
-cd projects/express-app
+cd 3_1
 docker compose up -d
 ```
 
