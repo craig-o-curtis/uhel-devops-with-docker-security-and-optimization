@@ -624,3 +624,49 @@ Why it's better than the lesson:
 What the test checks in the **last stage**: a `COPY --from=`, no `npm install` (except `-g`), no `npm run build`, no `COPY code/example-frontend`, and a non-root `USER`.
 
 Feedback for the course: please use more modern tech. Jekyll + `nginx:1.19` is very legacy.
+
+### 3.9: Multi-stage backend → `FROM scratch` (`3_89/Dockerfile.backend`)
+
+**TL;DR:** Go compiles to one file. Build it in the Go image, copy just that file into an **empty** image.
+
+| Image   | 3.7    | 3.9     |
+| ------- | ------ | ------- |
+| Backend | 232 MB | 13.6 MB |
+
+```Dockerfile
+FROM golang:1.25-alpine AS build
+WORKDIR /src
+# modules first: cached until go.mod / go.sum change
+COPY code/example-backend/go.mod code/example-backend/go.sum ./
+RUN go mod download
+COPY code/example-backend .
+# CGO_ENABLED=0 = self-contained binary (required for scratch)
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /server
+
+# scratch = empty image: no OS, no shell, no package manager
+FROM scratch
+COPY --from=build /server /server
+ENV PORT=8080
+ENV REQUEST_ORIGIN=http://localhost:5001
+# no adduser in scratch: any non-zero number = non-root
+USER 10001
+EXPOSE 8080
+ENTRYPOINT ["/server"]
+```
+
+| Part                     | Meaning                                                                  |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `CGO_ENABLED=0`          | No C libraries. Without it the binary crashes on `scratch` ("not found") |
+| `-trimpath`              | Leaves my local folder paths out of the binary                           |
+| `-ldflags="-s -w"`       | Strips debug info: smaller binary                                        |
+| `ENV` in the last stage  | Settings belong to the image that runs, not the build stage              |
+| `ENTRYPOINT ["/server"]` | Exec form is a must: there's no shell to run `CMD server`                |
+
+Living with `scratch`:
+
+- No shell: `docker exec ... sh` fails. Debug with `docker logs <container>`.
+- No CA certificates: fine here (only plain-HTTP Redis/Postgres). An app calling **HTTPS** APIs needs them copied in: `COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/`.
+- No time zone data: Go can embed it with `-tags timetzdata` if the app needs it.
+- Alternative with the same idea + those basics: `gcr.io/distroless/static` (certs, tzdata, `nonroot` user, still no shell).
+
+Test: `bash tests/test_3_09_multistage_backend.sh`. Checks the last `FROM` is `scratch`, `COPY --from=` in it, no `go build` / source in it, the container stays up (catches missing `CGO_ENABLED=0`), then presses the button with the 3.8 frontend. `REQUEST_ORIGIN`'s port must match where the frontend is published (5001).
