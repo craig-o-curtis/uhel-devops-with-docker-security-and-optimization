@@ -14,7 +14,7 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 | `3_5/`                               | **Exercise 3.5:** frontend + backend as non-root      |
 | `3_6/`                               | **Exercise 3.6:** smaller frontend + backend images   |
 | `3_7/`                               | **Exercise 3.7:** Alpine-based Node and Go images     |
-| `3_89/`                              | **Exercise 3.8:** multi-stage frontend (3.9 next)     |
+| `3_89/`                              | **Exercises 3.8–3.9:** multi-stage frontend + backend |
 | `code/`                              | Course example apps (from the template)               |
 | `tests/`                             | Course tests for 3.3–3.9                              |
 | `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render     |
@@ -88,12 +88,12 @@ unset DOCKER_PWD
 
 Mounting `docker.sock` gives the container full control of the host's Docker, which is effectively root. The exercise requires it, so the container is run with `--rm` only when needed, and only for repos I trust.
 
-## Exercises 3.5–3.8: Course example frontend and backend
+## Exercises 3.5–3.9: Course example frontend and backend
 
-Both exercises build the course's example apps from [`code/`](code/), using the repo root as build context:
+These exercises build the course's example apps from [`code/`](code/), using the repo root as build context:
 
 ```sh
-cd 3_7   # or 3_5, 3_6
+cd 3_7   # or 3_5, 3_6 (for 3_89, see 3.9 below)
 docker build -t frontend -f Dockerfile.frontend ..
 docker build -t backend -f Dockerfile.backend ..
 docker run -d -p 8080:8080 backend
@@ -160,6 +160,35 @@ Lesson vs my adjustments:
 | No `.dockerignore`                        | `Dockerfile.frontend.dockerignore`                        | Local `node_modules`, old builds, `.git` and `.env` files stay out of the build |
 
 Run it with `-p 5001:8080`: the browser still uses port 5001, so the backend's `REQUEST_ORIGIN` doesn't change.
+
+### 3.9: Multi-stage backend
+
+[`3_89/Dockerfile.backend`](3_89/Dockerfile.backend) compiles the Go app in a Go stage, then copies only the finished program into `FROM scratch`, an empty image with no operating system, shell or package manager.
+
+| Image   | 3.7    | 3.9     |
+| ------- | ------ | ------- |
+| Backend | 232 MB | 13.6 MB |
+
+- `CGO_ENABLED=0` builds a self-contained binary. Without it, the program can't start in an empty image.
+- `-trimpath -ldflags="-s -w"` leaves local paths and debug info out of the binary.
+- `go.mod` and `go.sum` are copied first, so downloaded modules stay cached between builds.
+- Runs as user `10001` (non-root). `scratch` has no tool to create users, so a number is used.
+- No shell means an attacker who gets in has no tools. The tradeoff: debugging is through `docker logs` only.
+
+```sh
+cd 3_89
+docker build -t backend -f Dockerfile.backend ..
+docker build -t frontend -f Dockerfile.frontend ..
+docker run -d -p 8080:8080 backend
+docker run -d -p 5001:8080 frontend   # open http://localhost:5001
+```
+
+### Image sizes, 3.5 → 3.9
+
+| Image    | 3.5    | 3.6    | 3.7    | 3.8 / 3.9 |
+| -------- | ------ | ------ | ------ | --------- |
+| Frontend | 622 MB | 220 MB | 121 MB | 61 MB     |
+| Backend  | 934 MB | 884 MB | 232 MB | 13.6 MB   |
 
 ## Project links
 
