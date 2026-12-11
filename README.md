@@ -15,6 +15,8 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 | `3_6/`                               | **Exercise 3.6:** smaller frontend + backend images   |
 | `3_7/`                               | **Exercise 3.7:** Alpine-based Node and Go images     |
 | `3_89/`                              | **Exercises 3.8–3.9:** multi-stage frontend + backend |
+| `3_10/`                              | **Exercise 3.10:** what belongs in `.dockerignore`    |
+| `.dockerignore`                      | Allowlist build context for 3.5–3.7 (only `code/`)    |
 | `code/`                              | Course example apps (from the template)               |
 | `tests/`                             | Course tests for 3.3–3.9                              |
 | `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render     |

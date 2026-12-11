@@ -1,0 +1,7 @@
+# Allowlist: send only the example apps to Docker.
+# 3_89 has its own Dockerfile.*.dockerignore files, which replace this one.
+*
+!code/
+**/node_modules
+**/build
+**/.env*
