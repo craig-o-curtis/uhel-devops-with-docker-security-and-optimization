@@ -421,11 +421,11 @@ Test: `bash tests/test_3_06_optimized_images.sh`. It checks the base images, 1 `
 
 **TL;DR:** swap the base image for a tiny one. Same `yt-dlp` image:
 
-| Base                                  | Size   |
-| ------------------------------------- | ------ |
-| `ubuntu:24.04` (lesson, cleaned up)   | 803 MB |
-| `alpine:3.21` + `apk add python3`     | 176 MB |
-| `python:3.12-alpine` (Python ready)   | 181 MB |
+| Base                                | Size   |
+| ----------------------------------- | ------ |
+| `ubuntu:24.04` (lesson, cleaned up) | 803 MB |
+| `alpine:3.21` + `apk add python3`   | 176 MB |
+| `python:3.12-alpine` (Python ready) | 181 MB |
 
 **Alpine** = ~8 MB Linux. Small because it uses `musl` (instead of `glibc`) and `busybox` (one small program for all the basic commands). Catch: some software built for normal Linux doesn't run on it.
 
@@ -520,13 +520,107 @@ FROM golang:1.25-alpine
     adduser -S -D -H -s /sbin/nologin appuser
 ```
 
-| `adduser` flag     | Meaning                              | Ubuntu `useradd` equivalent |
-| ------------------ | ------------------------------------ | --------------------------- |
-| `-S`               | system user                          | `-r`                        |
-| `-D`               | no password, no questions            | (default)                   |
-| `-H`               | no home folder                       | (default with `-r`)         |
-| `-s /sbin/nologin` | no login shell (`/sbin` on Alpine)   | `-s /usr/sbin/nologin`      |
+| `adduser` flag     | Meaning                            | Ubuntu `useradd` equivalent |
+| ------------------ | ---------------------------------- | --------------------------- |
+| `-S`               | system user                        | `-r`                        |
+| `-D`               | no password, no questions          | (default)                   |
+| `-H`               | no home folder                     | (default with `-r`)         |
+| `-s /sbin/nologin` | no login shell (`/sbin` on Alpine) | `-s /usr/sbin/nologin`      |
 
 - Still 232 MB: the Go compiler is in the image, but the app only needs the binary. 3.9 fixes it (`FROM scratch`).
 
 Test: `bash tests/test_3_07_prebuilt_images.sh`. Checks `node:16*alpine*`, `golang:*alpine*`, no `apt`/`nodesource`, non-root (frontend uid 1000, backend uid 100), then presses the button. Passes locally.
+
+### 3.8: Multi-stage builds
+
+**TL;DR:** build in a big image with all the tools, then copy **only the result** into a small, clean image. The tools never reach production.
+
+```text
+Stage 1 "build": compiler, dev deps, source  ──(COPY --from=build)──▶  Stage 2: runtime + built files only
+```
+
+- Each `FROM` starts a new stage. Only the **last** stage becomes the image.
+- `FROM ... AS build` names a stage. `COPY --from=build <src> <dest>` copies files out of it.
+- `--from` also works with any image: `COPY --from=nginx:1.30-alpine /etc/nginx/nginx.conf .`
+- Build just one stage (to debug it): `docker build --target build -t app:build .`
+- Smallest + safest last stage: `scratch` (empty). Fine for a Go binary (3.9), not for a website (needs a web server).
+
+#### Lesson example (Jekyll → nginx), adjusted
+
+```Dockerfile
+FROM ruby:3 AS build-stage
+WORKDIR /usr/app
+RUN gem install jekyll && jekyll new . && jekyll build
+
+FROM nginx:1.19-alpine
+COPY --from=build-stage /usr/app/_site/ /usr/share/nginx/html
+```
+
+- 1.57 GB (Ruby) → 35 MB (nginx + HTML).
+- `docker build -t jekyll:nginx . && docker run -p 8080:80 jekyll:nginx`
+- No `CMD` needed: the nginx image already has one. (Don't add the Jekyll `CMD`: Ruby isn't in the nginx stage.)
+- Outdated: `nginx:1.19` is from 2020 and runs as root on port 80. Modern version below.
+
+#### Modern example: SvelteKit 3 static site → unprivileged nginx
+
+Tested: build stage 384 MB → final image **60 MB**, runs as uid 101.
+
+```sh
+npx sv create my-site --template minimal --types ts \
+  --add sveltekit-adapter="adapter:static" --install pnpm
+cd my-site
+echo 'export const prerender = true;' > src/routes/+layout.ts   # build every page to HTML
+```
+
+`Dockerfile`:
+
+```Dockerfile
+# ---- build stage: Node, pnpm, all dev dependencies ----
+FROM node:26.15-alpine AS build
+WORKDIR /app
+RUN npm install -g pnpm@12.18.0
+# package files first: deps are only re-installed when these change
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm build
+
+# ---- final stage: nginx + the built files, nothing else ----
+FROM nginxinc/nginx-unprivileged:1.30-alpine
+COPY --from=build /app/build /usr/share/nginx/html
+EXPOSE 8080
+```
+
+`.dockerignore`:
+
+```text
+node_modules
+.svelte-kit
+build
+.git
+.env*
+```
+
+```sh
+docker build -t my-site .
+docker run --rm -p 8080:8080 my-site   # http://localhost:8080
+```
+
+Why it's better than the lesson:
+
+| Lesson                         | Modern                                    | Why                                                     |
+| ------------------------------ | ----------------------------------------- | ------------------------------------------------------- |
+| `nginx:1.19-alpine` (2020)     | `nginxinc/nginx-unprivileged:1.30-alpine` | Current stable, runs as non-root on port 8080           |
+| `RUN gem install jekyll` (any) | `pnpm install --frozen-lockfile`          | Exact versions from the lock file, fails if out of sync |
+| Everything in one `COPY`/`RUN` | Package files copied first                | Layer cache: code edits don't re-download dependencies  |
+| No `.dockerignore`             | `.dockerignore`                           | Local `node_modules`, `.env` secrets, `.git` stay out   |
+
+- `adapter-static` + `prerender = true`: every page becomes a plain HTML file in `build/`. No Node server needed at runtime.
+- Need server code (form actions, API routes)? Use `adapter-node` instead, and a `node:26-alpine` last stage running `node build`.
+- SvelteKit 3: the adapter is set in `vite.config.ts` (it used to be `svelte.config.js`).
+
+#### Exercise 3.8: multi-stage frontend (`3_89/Dockerfile.frontend`)
+
+What the test checks in the **last stage**: a `COPY --from=`, no `npm install` (except `-g`), no `npm run build`, no `COPY code/example-frontend`, and a non-root `USER`.
+
+Feedback for the course: please use more modern tech. Jekyll + `nginx:1.19` is very legacy.

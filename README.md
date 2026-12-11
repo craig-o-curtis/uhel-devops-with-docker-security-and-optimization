@@ -14,7 +14,7 @@ University of Helsinki MOOC, Fall 2026, chapter 4.
 | `3_5/`                               | **Exercise 3.5:** frontend + backend as non-root      |
 | `3_6/`                               | **Exercise 3.6:** smaller frontend + backend images   |
 | `3_7/`                               | **Exercise 3.7:** Alpine-based Node and Go images     |
-| `3_89/`                              | Exercises 3.8–3.9 (course submission layout)          |
+| `3_89/`                              | **Exercise 3.8:** multi-stage frontend (3.9 next)     |
 | `code/`                              | Course example apps (from the template)               |
 | `tests/`                             | Course tests for 3.3–3.9                              |
 | `.github/workflows/express-app.yaml` | 3.1 + 3.2 pipeline: check, push, deploy to Render     |
@@ -88,7 +88,7 @@ unset DOCKER_PWD
 
 Mounting `docker.sock` gives the container full control of the host's Docker, which is effectively root. The exercise requires it, so the container is run with `--rm` only when needed, and only for repos I trust.
 
-## Exercises 3.5–3.7: Course example frontend and backend
+## Exercises 3.5–3.8: Course example frontend and backend
 
 Both exercises build the course's example apps from [`code/`](code/), using the repo root as build context:
 
@@ -110,20 +110,20 @@ The frontend runs on port 5001 (5000 is taken by AirPlay on macOS), and the back
 
 [`3_6/`](3_6/) keeps the same kind of base images (Ubuntu for the frontend, Go for the backend), joins the build into a single `RUN` and deletes everything not needed at runtime in that same step.
 
-| Image    | 3.5    | 3.6    | What was removed                                         |
-| -------- | ------ | ------ | -------------------------------------------------------- |
-| Frontend | 622 MB | 220 MB | `src`, `node_modules`, npm cache, `curl`, apt lists      |
-| Backend  | 934 MB | 884 MB | All source (incl. `cache/`), Go build cache, Go modules  |
+| Image    | 3.5    | 3.6    | What was removed                                        |
+| -------- | ------ | ------ | ------------------------------------------------------- |
+| Frontend | 622 MB | 220 MB | `src`, `node_modules`, npm cache, `curl`, apt lists     |
+| Backend  | 934 MB | 884 MB | All source (incl. `cache/`), Go build cache, Go modules |
 
 The backend stays large because the `golang` base image alone is about 800 MB. Exercises 3.7–3.9 replace it.
 
 Security choices beyond the exercise:
 
-| Course version                  | Here                                       | Why                                                        |
-| ------------------------------- | ------------------------------------------ | ---------------------------------------------------------- |
-| `ubuntu:20.04`, `golang:1.16`   | `ubuntu:24.04`, `golang:1.25`              | The old versions no longer get security fixes              |
-| `npm install -g serve` (latest) | `serve@14.2.8`, pinned                     | A build can't silently pull in a new, possibly bad release |
-| `useradd -m appuser`            | `useradd -r -s /usr/sbin/nologin appuser`  | System user with no home folder and no login shell         |
+| Course version                  | Here                                      | Why                                                        |
+| ------------------------------- | ----------------------------------------- | ---------------------------------------------------------- |
+| `ubuntu:20.04`, `golang:1.16`   | `ubuntu:24.04`, `golang:1.25`             | The old versions no longer get security fixes              |
+| `npm install -g serve` (latest) | `serve@14.2.8`, pinned                    | A build can't silently pull in a new, possibly bad release |
+| `useradd -m appuser`            | `useradd -r -s /usr/sbin/nologin appuser` | System user with no home folder and no login shell         |
 
 Node.js stays on version 16 because the app's `react-scripts 4` doesn't build on newer versions.
 
@@ -131,16 +131,35 @@ Node.js stays on version 16 because the app's `react-scripts 4` doesn't build on
 
 [`3_7/`](3_7/) swaps the base images for official ones that already include Node.js or Go, in their small Alpine Linux variants. The manual Node.js install (apt, curl, the NodeSource script run as root) is gone completely.
 
-| Image    | 3.6    | 3.7    | Base image            |
-| -------- | ------ | ------ | --------------------- |
-| Frontend | 220 MB | 121 MB | `node:16-alpine`      |
-| Backend  | 884 MB | 232 MB | `golang:1.25-alpine`  |
+| Image    | 3.6    | 3.7    | Base image           |
+| -------- | ------ | ------ | -------------------- |
+| Frontend | 220 MB | 121 MB | `node:16-alpine`     |
+| Backend  | 884 MB | 232 MB | `golang:1.25-alpine` |
 
 - **Frontend** runs as the image's built-in `node` user, so no user needs to be created.
 - **Backend** creates a system user with Alpine's `adduser -S -D -H -s /sbin/nologin appuser`: no password, no home folder, no login shell.
 - The 3.6 cleanup stays: one `RUN`, then delete the source, `node_modules` and build caches.
 
 The backend still contains the whole Go compiler, which isn't needed to run the app. Exercise 3.9 removes it with a multi-stage build.
+
+### 3.8: Multi-stage frontend
+
+[`3_89/Dockerfile.frontend`](3_89/Dockerfile.frontend) builds the app in a Node stage, then copies only the built files into a small nginx image. Node, npm packages and the source never reach the final image.
+
+| Image    | 3.7    | 3.8   |
+| -------- | ------ | ----- |
+| Frontend | 121 MB | 61 MB |
+
+Lesson vs my adjustments:
+
+| Lesson                                    | Here                                                      | Why                                                                             |
+| ----------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `nginx:1.19-alpine` (2020), root, port 80 | `nginxinc/nginx-unprivileged:1.30-alpine`, port 8080      | Current stable nginx, runs as the non-root `nginx` user                         |
+| Exercise suggests keeping `serve`         | nginx instead                                             | No Node.js at runtime: half the size and less to attack                         |
+| One `COPY` of the whole app               | `package.json` + lock file first, `npm ci`, then the code | Code changes reuse the cached `npm ci` layer, so rebuilds are faster            |
+| No `.dockerignore`                        | `Dockerfile.frontend.dockerignore`                        | Local `node_modules`, old builds, `.git` and `.env` files stay out of the build |
+
+Run it with `-p 5001:8080`: the browser still uses port 5001, so the backend's `REQUEST_ORIGIN` doesn't change.
 
 ## Project links
 
@@ -149,10 +168,11 @@ The backend still contains the whole Go compiler, which isn't needed to run the 
 
 ## AI usage
 
-I work through the lessons and exercises myself. I use AI (Claude Code) as an assistant:
+I work through the lessons and exercises myself, using AI (Claude Code) as an assistant:
 
-- **Scaffolding:** generating boilerplate (Dockerfile, compose file, workflow) to match my own architecture and security preferences.
-- **Research:** looking up current docs, image versions and CVEs, and comparing options.
-- **Scans and reviews:** running vulnerability scans (Docker Scout) and checking the repo for secrets and exposed personal data.
+- **Explaining:** walking through exercises and concepts I'm unsure about (multi-stage builds, file permissions, Alpine vs Ubuntu).
+- **Drafting:** first versions of Dockerfiles, workflows and docs, which I review, edit and trim.
+- **Research:** current docs, image versions and CVEs, and comparing options.
+- **Testing and checks:** running the course tests locally, debugging CI failures, vulnerability scans (Docker Scout), and checking the repo for secrets and personal data.
 
-I make every decision. I choose the tools, approve each change and verify the results. Where I diverge from the course on purpose, such as using pnpm instead of npm or hardening the container, those choices are mine and are documented with the reasons.
+I make every decision. I choose the tools, approve each change and verify the results. Where I diverge from the course on purpose, such as newer pinned base images, non-root users or nginx instead of `serve`, those choices are mine and are documented with the reasons.

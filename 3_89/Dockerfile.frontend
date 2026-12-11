@@ -1,0 +1,12 @@
+FROM node:16-alpine AS build
+WORKDIR /myapp
+COPY code/example-frontend/package.json code/example-frontend/package-lock.json ./
+RUN npm ci
+COPY code/example-frontend .
+ENV REACT_APP_BACKEND_URL=http://localhost:8080
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:1.30-alpine
+COPY --from=build /myapp/build /usr/share/nginx/html
+USER nginx
+EXPOSE 8080
